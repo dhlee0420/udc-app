@@ -1,0 +1,37 @@
+name: 앱 만들기
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 앱 코드 받기 (udcmembers.pages.dev)
+        run: curl -fsSL "https://udcmembers.pages.dev/app/src.tgz?t=$(date +%s)" | tar xz
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: 서명 열쇠 준비
+        env:
+          KEY_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEY_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          if [ -n "$KEY_B64" ]; then echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/udc.jks"; echo "KEYSTORE_PASS=$KEY_PASS" >> "$GITHUB_ENV"
+          else P=$(openssl rand -hex 16); keytool -genkeypair -keystore "$RUNNER_TEMP/udc.jks" -storepass "$P" -keypass "$P" -alias udc -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=UDC, O=UDC, C=KR"; echo "KEYSTORE_PASS=$P" >> "$GITHUB_ENV"; echo "::warning::임시 서명 열쇠로 만들었습니다"; fi
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/udc.jks" >> "$GITHUB_ENV"
+      - name: APK 만들기
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.${{ github.run_number }}
+        run: gradle :app:assembleRelease --no-daemon
+      - run: cp app/build/outputs/apk/release/app-release.apk udc.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: UDC 신앙생활 1.${{ github.run_number }}
+          files: udc.apk
+          make_latest: true
